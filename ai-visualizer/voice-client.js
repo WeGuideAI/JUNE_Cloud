@@ -60,6 +60,8 @@ let mediaRec = null;
 let mediaChunks = [];
 let micStream = null;
 let greeted = false;
+let localMicModeOverride = null; // Preserves user's PTT / Hands-Free toggle across runtime-config polls
+let cachedSpeechVoice = null;
 
 // ------------------------------------------------------------------ //
 //  DOM HUD                                                           //
@@ -320,24 +322,50 @@ function playPcm(samples, sampleRate, myEpoch) {
   });
 }
 
+function pickWebSpeechVoice() {
+  if (!("speechSynthesis" in window)) return null;
+  if (cachedSpeechVoice) return cachedSpeechVoice;
+  const voices = window.speechSynthesis.getVoices() || [];
+  if (!voices.length) return null;
+  const enVoices = voices.filter((v) => /^en([-_]|$)/i.test(v.lang || ""));
+  const localEn = enVoices.filter((v) => v.localService);
+  const pool = localEn.length ? localEn : enVoices;
+  cachedSpeechVoice =
+    pool.find((v) => /natural|aria|jenny|zira|samantha|libby|sonia/i.test(v.name)) ||
+    pool[0] ||
+    null;
+  return cachedSpeechVoice;
+}
+
+if ("speechSynthesis" in window) {
+  window.speechSynthesis.addEventListener?.("voiceschanged", () => {
+    cachedSpeechVoice = null;
+    pickWebSpeechVoice();
+  });
+}
+
 function speakWebSpeech(text, myEpoch) {
   return new Promise((resolve) => {
     if (myEpoch !== turnEpoch || !("speechSynthesis" in window)) return resolve();
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(watchdog);
+      speechSimActive = false;
+      activeUtterance = null;
+      resolve();
+    };
     const u = new SpeechSynthesisUtterance(text);
-    u.lang = "en-US";
+    const voice = pickWebSpeechVoice();
+    if (voice) u.voice = voice;
+    u.lang = voice?.lang || "en-US";
     u.rate = cfg.speed || 1.0;
     activeUtterance = u;
     speechSimActive = true;
-    u.onend = () => {
-      speechSimActive = false;
-      activeUtterance = null;
-      resolve();
-    };
-    u.onerror = () => {
-      speechSimActive = false;
-      activeUtterance = null;
-      resolve();
-    };
+    const watchdog = setTimeout(finish, Math.max(8000, text.length * 160));
+    u.onend = finish;
+    u.onerror = finish;
     window.speechSynthesis.speak(u);
   });
 }
@@ -429,12 +457,14 @@ function handleVoiceCommand(text) {
     return true;
   }
   if (["go hands free", "hands free mode", "open mic"].includes(norm)) {
+    localMicModeOverride = "open";
     cfg.micMode = "open";
     updateHud();
     speakQuick("Hands free mode active.");
     return true;
   }
   if (["push to talk", "push to talk mode", "back to push to talk"].includes(norm)) {
+    localMicModeOverride = "ptt";
     cfg.micMode = "ptt";
     stopRecognition();
     updateHud();
@@ -737,9 +767,15 @@ talkBtn.addEventListener("pointerup", releaseBtn);
 talkBtn.addEventListener("pointercancel", releaseBtn);
 
 modeBtn.addEventListener("click", () => {
-  cfg.micMode = cfg.micMode === "open" ? "ptt" : "open";
-  if (cfg.micMode === "open") startHandsFreeLoop();
-  else stopRecognition();
+  const nextMode = cfg.micMode === "open" ? "ptt" : "open";
+  localMicModeOverride = nextMode;
+  cfg.micMode = nextMode;
+  if (cfg.micMode === "open") {
+    startHandsFreeLoop();
+  } else {
+    stopRecognition();
+    if (appState === "listening") appState = "idle";
+  }
   updateHud();
 });
 
@@ -783,9 +819,11 @@ async function syncRuntimeConfig(initial = false) {
     const next = await r.json();
     const changed = next.configVersion !== cfg.configVersion;
     const faceChanged = !initial && next.face && currentFaceId() && next.face !== currentFaceId();
-    cfg = { ...cfg, ...next };
-    if (cfg.ttsEngine === "kokoro") initTtsWorker();
-    if (changed || initial) {
+    if (changed) localMicModeOverride = null;
+    if (initial || changed) {
+      cfg = { ...cfg, ...next };
+      if (localMicModeOverride) cfg.micMode = localMicModeOverride;
+      if (cfg.ttsEngine === "kokoro") initTtsWorker();
       AV?.applyConfig?.(cfg);
       updateHud();
       if (faceChanged) {
