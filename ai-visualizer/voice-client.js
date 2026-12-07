@@ -15,7 +15,7 @@ let cfg = {
   name: "JUNE",
   badge: "",
   face: "board",
-  ttsEngine: "kokoro",
+  ttsEngine: "webspeech",
   kokoroVoice: "bm_lewis",
   speed: 1.0,
   sttEngine: "webspeech",
@@ -324,6 +324,7 @@ function speakWebSpeech(text, myEpoch) {
   return new Promise((resolve) => {
     if (myEpoch !== turnEpoch || !("speechSynthesis" in window)) return resolve();
     const u = new SpeechSynthesisUtterance(text);
+    u.lang = "en-US";
     u.rate = cfg.speed || 1.0;
     activeUtterance = u;
     speechSimActive = true;
@@ -779,11 +780,11 @@ async function syncRuntimeConfig(initial = false) {
       return;
     }
     if (!r.ok) return;
-    initTtsWorker();
     const next = await r.json();
     const changed = next.configVersion !== cfg.configVersion;
     const faceChanged = !initial && next.face && currentFaceId() && next.face !== currentFaceId();
     cfg = { ...cfg, ...next };
+    if (cfg.ttsEngine === "kokoro") initTtsWorker();
     if (changed || initial) {
       AV?.applyConfig?.(cfg);
       updateHud();

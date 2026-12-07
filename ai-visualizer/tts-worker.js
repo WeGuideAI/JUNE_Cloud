@@ -29,6 +29,25 @@ async function ensureModel() {
       }
     };
 
+    const hasWebGPU = typeof navigator !== "undefined" && "gpu" in navigator;
+    if (hasWebGPU) {
+      try {
+        const adapter = await navigator.gpu.requestAdapter();
+        if (adapter) {
+          tts = await KokoroTTS.from_pretrained(modelId, {
+            dtype: "fp32",
+            device: "webgpu",
+            progress_callback: progressCb,
+          });
+          activeDevice = "webgpu";
+          self.postMessage({ type: "status", status: "ready", device: activeDevice });
+          return tts;
+        }
+      } catch (e) {
+        // Fall back to WASM q8 cleanly
+      }
+    }
+
     tts = await KokoroTTS.from_pretrained(modelId, {
       dtype: "q8",
       device: "wasm",

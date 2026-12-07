@@ -17,7 +17,7 @@ export const DEFAULT_SETTINGS = {
   name: "JUNE",
   badge: "WEGUIDE",
   face: "board",
-  ttsEngine: "kokoro", // "kokoro" (WebGPU/WASM in browser) | "webspeech"
+  ttsEngine: "webspeech", // "webspeech" (instant) | "kokoro" (WebGPU/WASM in browser)
   kokoroVoice: "bm_lewis",
   speed: 1.0,
   sttEngine: "webspeech", // "webspeech" | "groq"
@@ -219,7 +219,7 @@ export async function updateSettings(patch) {
   next.temperature = Math.max(0, Math.min(1.5, Number(next.temperature) ?? 0.7));
   next.maxTokens = Math.max(64, Math.min(4096, Number(next.maxTokens) || 512));
   next.autoCompactTurns = Math.max(4, Math.min(50, Number(next.autoCompactTurns) || 16));
-  if (!["kokoro", "webspeech"].includes(next.ttsEngine)) next.ttsEngine = "kokoro";
+  if (!["kokoro", "webspeech"].includes(next.ttsEngine)) next.ttsEngine = "webspeech";
   if (!["webspeech", "groq"].includes(next.sttEngine)) next.sttEngine = "webspeech";
   if (!["ptt", "open"].includes(next.micMode)) next.micMode = "ptt";
 
