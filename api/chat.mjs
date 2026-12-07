@@ -57,6 +57,7 @@ export default async function handler(req, res) {
   try {
     const state = await getAllState();
     const mode = body.mode === "deep" ? "deep" : "fast";
+    const timeZone = typeof body.timeZone === "string" && body.timeZone.trim() ? body.timeZone.trim() : "UTC";
 
     // Auto-compact older history on the fly if conversation grows past configured turn limit
     const limitMsgs = Math.max(8, (state.settings.autoCompactTurns || 16) * 2);
@@ -75,6 +76,7 @@ export default async function handler(req, res) {
       state,
       messages: activeMessages,
       mode,
+      timeZone,
       emit,
       signal: ac.signal,
     });

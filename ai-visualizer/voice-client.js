@@ -507,7 +507,11 @@ async function sendUtterance(rawText) {
     const resp = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages: history, mode }),
+      body: JSON.stringify({
+        messages: history,
+        mode,
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+      }),
       signal: activeAbort.signal,
     });
 

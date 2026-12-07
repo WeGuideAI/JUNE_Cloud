@@ -69,7 +69,26 @@ export function buildSystemPrompt(state) {
 }
 
 function getToolsSchema(settings) {
-  const tools = [];
+  const tools = [
+    {
+      type: "function",
+      function: {
+        name: "get_current_time",
+        description:
+          "Get the exact current local date, day of week, and time. Call this whenever asked for the current time, date, or day.",
+        parameters: {
+          type: "object",
+          properties: {
+            timezone: {
+              type: "string",
+              description: "Optional IANA timezone (e.g. 'Asia/Kolkata', 'America/New_York'). Omit for the visitor's local timezone.",
+            },
+          },
+          required: [],
+        },
+      },
+    },
+  ];
   if (settings.enableWebSearch) {
     tools.push({
       type: "function",
@@ -107,32 +126,82 @@ function getToolsSchema(settings) {
   return tools;
 }
 
-async function runWebSearch(query) {
-  try {
-    const url = `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`;
-    const r = await fetch(url, { signal: AbortSignal.timeout(5000) });
-    if (!r.ok) return `Search failed with status ${r.status}.`;
-    const d = await r.json();
-    const hits = [];
-    if (d.AbstractText) hits.push(d.AbstractText);
-    if (d.Answer) hits.push(String(d.Answer));
-    if (Array.isArray(d.RelatedTopics)) {
-      for (const t of d.RelatedTopics.slice(0, 4)) {
-        if (t && t.Text) hits.push(t.Text);
-      }
+function getCurrentTime(requestedZone, defaultZone = "UTC") {
+  const candidates = [requestedZone, defaultZone, "UTC"].filter(
+    (z) => typeof z === "string" && z.trim()
+  );
+  const now = new Date();
+  for (const tz of candidates) {
+    try {
+      const formatted = new Intl.DateTimeFormat("en-US", {
+        timeZone: tz.trim(),
+        weekday: "long",
+        year: "numeric",
+        month: "long",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: true,
+        timeZoneName: "short",
+      }).format(now);
+      return `Current time (${tz.trim()}): ${formatted}`;
+    } catch {
+      // try next timezone candidate
     }
-    return hits.length ? hits.join(" | ") : "No instant search results found.";
+  }
+  return `Current UTC time: ${now.toUTCString()}`;
+}
+
+async function runWebSearch(query) {
+  const q = String(query || "").trim();
+  if (!q) return "Search query is empty.";
+  try {
+    const url = `https://api.duckduckgo.com/?q=${encodeURIComponent(q)}&format=json&no_html=1&skip_disambig=1`;
+    const r = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    if (r.ok) {
+      const d = await r.json();
+      const hits = [];
+      if (d.AbstractText) hits.push(d.AbstractText);
+      if (d.Answer) hits.push(String(d.Answer));
+      if (Array.isArray(d.RelatedTopics)) {
+        for (const t of d.RelatedTopics.slice(0, 4)) {
+          if (t && t.Text) hits.push(t.Text);
+        }
+      }
+      if (hits.length) return hits.join(" | ");
+    }
+
+    // Fallback to Wikipedia public search JSON API for general topics
+    const wikiUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&format=json&srlimit=3`;
+    const wr = await fetch(wikiUrl, {
+      headers: { "User-Agent": "JuneCloud/2.0 (https://june.weguide.work)" },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (wr.ok) {
+      const wd = await wr.json();
+      const items = wd?.query?.search || [];
+      const summaries = items
+        .map((it) => `${it.title}: ${String(it.snippet || "").replace(/<[^>]+>/g, "").trim()}`)
+        .filter(Boolean);
+      if (summaries.length) return summaries.join(" | ");
+    }
+
+    return "No instant search results found.";
   } catch (e) {
     return `Search error: ${e.message}`;
   }
 }
 
-async function executeTool(name, argsJson) {
+async function executeTool(name, argsJson, ctx = {}) {
   let args = {};
   try {
     args = JSON.parse(argsJson || "{}");
   } catch {
     args = {};
+  }
+  if (name === "get_current_time") {
+    return getCurrentTime(args.timezone, ctx.timeZone);
   }
   if (name === "web_search") {
     return await runWebSearch(args.query || "");
@@ -181,6 +250,7 @@ export async function streamDeepSeekChat({
   state,
   messages,
   mode = "fast",
+  timeZone = "UTC",
   emit,
   signal,
 }) {
@@ -325,7 +395,7 @@ export async function streamDeepSeekChat({
       convo.push({ role: "assistant", content: null, tool_calls: calls });
       emit("status", { status: "searching", detail: calls.map((c) => c.function.name).join(", ") });
       for (const c of calls) {
-        const result = await executeTool(c.function.name, c.function.arguments);
+        const result = await executeTool(c.function.name, c.function.arguments, { timeZone });
         convo.push({
           role: "tool",
           tool_call_id: c.id,
