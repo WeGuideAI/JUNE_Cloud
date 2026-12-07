@@ -701,6 +701,7 @@ function startHandsFreeLoop() {
 //  Event Bindings & Real-Time Studio Sync                             //
 // ------------------------------------------------------------------ //
 addEventListener("keydown", (e) => {
+  if (pinGate.classList.contains("show")) return;
   if (document.activeElement === typeInput || document.activeElement?.id === "jp-input") return;
   if (e.code === cfg.pttKey && !e.repeat && !pttHeld) {
     e.preventDefault();
@@ -719,6 +720,7 @@ addEventListener("keyup", (e) => {
 
 talkBtn.addEventListener("pointerdown", (e) => {
   e.preventDefault();
+  if (pinGate.classList.contains("show")) return;
   if (!pttHeld) {
     pttHeld = true;
     startMicCapture();
@@ -770,10 +772,14 @@ async function syncRuntimeConfig(initial = false) {
   try {
     const r = await fetch("/api/runtime-config", { cache: "no-store" });
     if (r.status === 401) {
-      pinGate.classList.add("show");
+      if (!pinGate.classList.contains("show")) {
+        pinGate.classList.add("show");
+        setTimeout(() => document.getElementById("jp-input")?.focus(), 0);
+      }
       return;
     }
     if (!r.ok) return;
+    initTtsWorker();
     const next = await r.json();
     const changed = next.configVersion !== cfg.configVersion;
     const faceChanged = !initial && next.face && currentFaceId() && next.face !== currentFaceId();
@@ -799,6 +805,8 @@ async function syncRuntimeConfig(initial = false) {
 
 document.getElementById("jp-form").addEventListener("submit", async (e) => {
   e.preventDefault();
+  const errEl = document.getElementById("jp-err");
+  errEl.textContent = "";
   const pin = document.getElementById("jp-input").value;
   const r = await fetch("/api/auth", {
     method: "POST",
@@ -809,11 +817,10 @@ document.getElementById("jp-form").addEventListener("submit", async (e) => {
     pinGate.classList.remove("show");
     syncRuntimeConfig(true);
   } else {
-    document.getElementById("jp-err").textContent = "Invalid Kiosk PIN";
+    errEl.textContent = "Invalid Kiosk PIN";
   }
 });
 
-initTtsWorker();
 syncRuntimeConfig(true);
 setInterval(() => {
   if (appState === "idle") syncRuntimeConfig(false);

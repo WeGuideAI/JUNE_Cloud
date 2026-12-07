@@ -329,7 +329,10 @@ const AV = (() => {
       applyConfig({ name: Q.get("name") || "JUNE" });
     } else {
       fetch("/api/runtime-config", { cache: "no-store" })
-        .then(r => r.ok ? r.json() : fetch("/config", { cache: "no-store" }).then(x => x.json()))
+        .then(r => {
+          if (r.status === 401) return { __locked: true };
+          return r.ok ? r.json() : fetch("/config", { cache: "no-store" }).then(x => x.json());
+        })
         .then(cfg => {
           applyConfig(cfg);
           if (opts.voice !== false && location.pathname.includes("/faces/")) {
