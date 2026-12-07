@@ -29,25 +29,6 @@ async function ensureModel() {
       }
     };
 
-    const hasWebGPU = typeof navigator !== "undefined" && "gpu" in navigator;
-    if (hasWebGPU) {
-      try {
-        const adapter = await navigator.gpu.requestAdapter();
-        if (adapter) {
-          tts = await KokoroTTS.from_pretrained(modelId, {
-            dtype: "q8",
-            device: "webgpu",
-            progress_callback: progressCb,
-          });
-          activeDevice = "webgpu";
-          self.postMessage({ type: "status", status: "ready", device: activeDevice });
-          return tts;
-        }
-      } catch (e) {
-        // Fall back to WASM cleanly
-      }
-    }
-
     tts = await KokoroTTS.from_pretrained(modelId, {
       dtype: "q8",
       device: "wasm",
@@ -83,7 +64,8 @@ self.onmessage = async (ev) => {
     try {
       const model = await ensureModel();
       const out = await model.generate(text, { voice, speed });
-      const pcm = out.audio instanceof Float32Array ? out.audio : new Float32Array(out.audio);
+      const raw = out.audio instanceof Float32Array ? out.audio : new Float32Array(out.audio);
+      const pcm = raw.byteOffset === 0 && raw.byteLength === raw.buffer.byteLength ? raw : raw.slice();
       const sr = out.sampling_rate || 24000;
       self.postMessage(
         { type: "audio", id, ok: true, samples: pcm, sampleRate: sr, device: activeDevice },
